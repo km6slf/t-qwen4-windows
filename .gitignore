@@ -1,0 +1,12 @@
+# Model weights (download separately, ~32 GB)
+models/
+*.gguf
+# Fork source and build output (fetched by scripts)
+llama.cpp/
+build/
+# Local logs and scratch
+logs/
+*.log
+# Handoff documents hold conversation content
+handoffs/
+__pycache__/
