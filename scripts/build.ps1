@@ -43,4 +43,12 @@ if ($LASTEXITCODE) { throw "cmake configure failed" }
 $jobArgs = @(); if ($Jobs -gt 0) { $jobArgs = @("-j", $Jobs) }
 ninja -C $build @jobArgs llama-server llama-bench llama-cli
 if ($LASTEXITCODE) { throw "build failed" }
+# A build for other GPUs is meant to be copied to other PCs: put the CUDA runtime next to the program, so those PCs
+# need only the NVIDIA driver (CUDA 13: driver 580 or newer), not the toolkit.
+if ($CudaArch -ne "native") {
+    $dir = if (Test-Path "$env:CUDA_PATH\bin\x64") { "$env:CUDA_PATH\bin\x64" } else { "$env:CUDA_PATH\bin" }   # CUDA 13 / 12
+    $rt = Get-ChildItem "$dir\*" -Include cudart64_*.dll, cublas64_*.dll, cublasLt64_*.dll
+    $rt | Copy-Item -Destination "$build\bin" -Force
+    Write-Host "Copied the CUDA runtime ($($rt.Name -join ', ')) into $build\bin"
+}
 Write-Host "Built: $build\bin"
