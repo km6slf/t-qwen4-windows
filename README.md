@@ -48,6 +48,7 @@ Measured at 32k context on the 12 GB test machine (a slower CPU or RAM will lowe
 | Experts in RAM (of 40 layers) | GPU memory | Prompt tok/s | Generate tok/s | Chosen automatically for |
 |---|---|---|---|---|
 | 0  | 9.6 GB | 2,309 | 129 | 12 GB (at 96k) |
+| 4  | 9.1 GB (peak) | 2,295 | 75 | 10 GB (at 32k; 2-4 layers, depending on what the desktop uses) |
 | 10 | 7.9 GB | 1,785 | 38 | |
 | 14-17 | ~7.2 GB | | ~30 | 8 GB |
 | 20 | 6.2 GB | 1,446 | 25 | |
