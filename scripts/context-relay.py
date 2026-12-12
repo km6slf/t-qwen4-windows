@@ -25,6 +25,7 @@ import pathlib
 import socketserver
 import sys
 import threading
+import time
 import urllib.parse
 
 HANDOFF_PROMPT = """Stop the current task for a moment. The conversation is close to this model's context limit, \
@@ -47,6 +48,19 @@ CONTINUE_PREAMBLE = ("The earlier part of this conversation was summarised in th
 
 STATE_LOCK = threading.Lock()
 STATE = {}  # conversation id -> {"used": int, "handoff": path or None, "pending": bool}
+HANDOFF_WAIT_S = 300  # how long a request that needs compacting waits for a handoff still being drafted
+
+
+def wait_for_handoff(st):
+    """The handoff being drafted for this conversation, once written (None if drafting failed or took too long).
+    Needed on small contexts: the next request can arrive, too big to send whole, before the draft is done."""
+    end = time.monotonic() + HANDOFF_WAIT_S
+    while time.monotonic() < end:
+        with STATE_LOCK:
+            if not st["pending"]:
+                return st["handoff"]
+        time.sleep(0.5)
+    return None
 
 
 def log(msg):
@@ -222,6 +236,13 @@ class Relay(http.server.BaseHTTPRequestHandler):
                     log(f"{cid}: about {estimate} tokens >= {cfg.compact_at}; compacting from now on")
                 st["compacting"] = True
             handoff = st["handoff"] if st["compacting"] else None
+            wait = bool(cfg.compact_at and not handoff and st["pending"] and estimate >= cfg.compact_at)
+        if wait:
+            log(f"{cid}: about {estimate} tokens >= {cfg.compact_at}; waiting for the handoff being drafted")
+            handoff = wait_for_handoff(st)
+            if handoff:
+                with STATE_LOCK:
+                    st["compacting"] = True
 
         compacted = False
         if handoff:
@@ -243,6 +264,10 @@ class Relay(http.server.BaseHTTPRequestHandler):
             conn.close()
             with STATE_LOCK:
                 handoff = st["handoff"] if cfg.compact_at else None
+                pending = st["pending"]
+            if cfg.compact_at and not handoff and pending and b"context" in err.lower():
+                log(f"{cid}: request exceeded the context; waiting for the handoff being drafted")
+                handoff = wait_for_handoff(st)
             new = (compact_messages(messages, pathlib.Path(handoff).read_text(encoding="utf-8"), cfg.keep_turns)
                    if handoff and b"context" in err.lower() else None)
             if new is None:
