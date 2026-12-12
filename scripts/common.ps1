@@ -1,14 +1,17 @@
 # Shared helpers, dot-sourced by the other scripts.
 
 # Put the CUDA runtime DLLs on PATH: CUDA_PATH if set, else the newest toolkit installed.
-# CUDA 13 keeps its DLLs in bin\x64, CUDA 12 in bin.
+# CUDA 13 keeps its DLLs in bin\x64, CUDA 12 in bin. A portable build (the release zip, or a build with the runtime
+# DLLs copied next to llama-server.exe) needs no toolkit: Windows finds the DLLs in the program's own folder.
 function Use-Cuda {
+    $bin = Join-Path (Split-Path $PSScriptRoot -Parent) "llama.cpp\build\bin"
+    if (Get-ChildItem $bin -Filter "cudart64_*.dll" -ErrorAction SilentlyContinue) { return $bin }
     $cuda = $env:CUDA_PATH
     if (-not $cuda -or -not (Test-Path $cuda)) {
         $cuda = (Get-ChildItem "C:\Program Files\NVIDIA GPU Computing Toolkit\CUDA" -Directory -ErrorAction SilentlyContinue |
             Sort-Object { [version]($_.Name.TrimStart('v')) } -Descending | Select-Object -First 1).FullName
     }
-    if (-not $cuda) { throw "CUDA Toolkit not found. Install CUDA 12.8 or newer." }
+    if (-not $cuda) { throw "CUDA runtime not found: install the CUDA Toolkit 12.8+, or use the portable build from the GitHub release." }
     $env:PATH = "$cuda\bin\x64;$cuda\bin;$env:PATH"
     return $cuda
 }

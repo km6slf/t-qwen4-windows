@@ -28,6 +28,8 @@ Then:
 .\scripts\launch-opencode.ps1   # frees the GPU, starts the model in its own window, opens OpenCode on it
 ```
 
+**No build needed (RTX 20-50):** instead of `build.ps1`, download `t-qwen4-llama-server-win-x64-cuda13-rtx20-50.zip` from the [latest release](https://github.com/km6slf/t-qwen4-windows/releases/latest) and unzip it into this folder (it fills `llama.cppuildin`). It is built for RTX 20, 30, 40 and 50 series GPUs and includes the CUDA runtime, so it needs only an NVIDIA driver 580 or newer: no CUDA Toolkit or Visual Studio. To make such a build yourself, run `.\scriptsuild.ps1 -CudaArch "75;86;89;120"`: with a `-CudaArch` other than `native` it copies the CUDA runtime next to the program.
+
 Point your client at `http://127.0.0.1:8070/v1` (OpenAI-compatible; llama-server itself is on 8071). The relay
 drafts a handoff document at 73% of the context (72k of 96k) and, past 90% (88k), sends the conversation on as system prompt + handoff +
 the last 4 user turns, with a note in the reply suggesting a new session. Options: `-Ctx`, `-K`/`-V` (KV cache
