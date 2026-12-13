@@ -49,3 +49,83 @@ function Get-FitPlan([int]$BudgetMiB, [int]$Ctx = 0, [int]$CpuMoe = -1, [string]
     # nothing fits: everything in RAM at the smallest context; Windows will spill (slow) but it runs
     return [pscustomobject]@{ Ctx = $ctxs[-1]; CpuMoe = $moes[-1]; Fits = $false }
 }
+
+# The lines start.ps1 ends with: what to do now that the model runs. connect.ps1 records in logs\connected.json the
+# context it set each app up for and the command that runs the app; an app set up for another context is named here.
+function Show-NextSteps([string]$Logs, [int]$Ctx, [switch]$Detached) {
+    $apps = @()
+    $file = Join-Path $Logs "connected.json"
+    if (Test-Path $file) {
+        try {
+            $j = Get-Content -Raw $file | ConvertFrom-Json
+            foreach ($p in $j.PSObject.Properties) { $apps += [pscustomobject]@{ Id = $p.Name; Ctx = [int]$p.Value.ctx; Run = "$($p.Value.run)" } }
+        } catch {}
+    }
+    $stale = @($apps | Where-Object { $_.Ctx -ne $Ctx })
+    $n = 1
+    Write-Host ""
+    Write-Host "Next steps"
+    if (-not $apps) {
+        Write-Host "  $n. Connect an app (once): .\scripts\connect.ps1 opencode   (or hermes, openclaw, all; it installs a missing app)"; $n++
+        Write-Host "  $n. Then run it in your project folder: opencode   (Hermes: hermes, OpenClaw: openclaw tui --local)"; $n++
+    } else {
+        if ($stale) {
+            Write-Host ("  $n. The context is {0:N0} tokens this time; reconnect what was set up for another size: .\scripts\connect.ps1 {1}" -f $Ctx, (($stale | ForEach-Object Id) -join ' ')); $n++
+        }
+        Write-Host ("  $n. Run your app in your project folder: " + (($apps | ForEach-Object Run) -join "   |   ")); $n++
+        $others = @("opencode", "hermes", "openclaw" | Where-Object { $_ -notin @($apps | ForEach-Object Id) })
+        if ($others) {
+            $line = ".\scripts\connect.ps1 " + $others[0]
+            if ($others.Count -gt 1) { $line += "   (or " + (($others | Select-Object -Skip 1) -join ", ") + ")" }
+            Write-Host "  $n. Connect another app: $line"; $n++
+        }
+    }
+    if ($Detached) { Write-Host "  $n. Stop the model when you are done: .\scripts\stop.ps1" }
+    else { Write-Host "  $n. Stop the model when you are done: press Ctrl+C here." }
+    Write-Host ""
+}
+
+# A Windows job object that ends its processes when this PowerShell ends, however it ends: Ctrl+C, the window's
+# close button, a crash. (Closing the window kills PowerShell before a finally block runs, so without this
+# llama-server and the relay kept running and held the GPU.) Processes they start join the job too.
+function New-KillOnCloseJob {
+    if (-not ("TQwen4.Job" -as [type])) {
+        Add-Type -Namespace TQwen4 -Name Job -MemberDefinition @'
+[StructLayout(LayoutKind.Sequential)] struct BasicLimit { public long PerProcessUserTimeLimit, PerJobUserTimeLimit; public uint LimitFlags;
+    public UIntPtr MinimumWorkingSetSize, MaximumWorkingSetSize; public uint ActiveProcessLimit; public UIntPtr Affinity; public uint PriorityClass, SchedulingClass; }
+[StructLayout(LayoutKind.Sequential)] struct IoCounters { public ulong a, b, c, d, e, f; }
+[StructLayout(LayoutKind.Sequential)] struct ExtendedLimit { public BasicLimit Basic; public IoCounters Io;
+    public UIntPtr ProcessMemoryLimit, JobMemoryLimit, PeakProcessMemoryUsed, PeakJobMemoryUsed; }
+[DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern IntPtr CreateJobObject(IntPtr attributes, string name);
+[DllImport("kernel32.dll")] static extern bool SetInformationJobObject(IntPtr job, int infoClass, ref ExtendedLimit info, int size);
+[DllImport("kernel32.dll")] static extern bool AssignProcessToJobObject(IntPtr job, IntPtr process);
+public static IntPtr Create() {
+    IntPtr job = CreateJobObject(IntPtr.Zero, null);
+    var info = new ExtendedLimit(); info.Basic.LimitFlags = 0x2000;   // JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+    if (!SetInformationJobObject(job, 9, ref info, Marshal.SizeOf(typeof(ExtendedLimit)))) throw new System.ComponentModel.Win32Exception();
+    return job;
+}
+public static void Add(IntPtr job, IntPtr process) { if (!AssignProcessToJobObject(job, process)) throw new System.ComponentModel.Win32Exception(); }
+'@
+    }
+    return [TQwen4.Job]::Create()
+}
+
+# A Python 3.10+ installation for the relay and helper scripts: the first `python` on PATH that is not inside a
+# virtual environment (an app's private venv, such as Hermes Agent's, can come first on PATH and disappear when that
+# app is removed) and not the Microsoft Store stub; the `py` launcher as a fallback.
+function Find-Python {
+    foreach ($c in @(Get-Command python -All -ErrorAction SilentlyContinue | Where-Object CommandType -eq "Application")) {
+        $dir = Split-Path $c.Source -Parent
+        if ($c.Source -like "*\WindowsApps\*") { continue }
+        if ((Test-Path (Join-Path $dir "pyvenv.cfg")) -or (Test-Path (Join-Path (Split-Path $dir -Parent) "pyvenv.cfg"))) { continue }
+        $v = & $c.Source -c "import sys; print('%d.%d' % sys.version_info[:2])" 2>$null
+        if ($v -and [version]$v -ge [version]"3.10") { return $c.Source }
+    }
+    $py = Get-Command py -ErrorAction SilentlyContinue
+    if ($py) {
+        $exe = & $py.Source -3 -c "import sys; print(sys.executable)" 2>$null
+        if ($exe -and (Test-Path $exe)) { return $exe }
+    }
+    throw "Python 3.10 or newer was not found: install it with: winget install Python.Python.3.14"
+}

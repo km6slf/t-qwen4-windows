@@ -26,9 +26,10 @@ Then:
 .\scripts\start.ps1             # llama-server + continuation relay, sized to your GPU; Ctrl+C stops both
 .\scripts\start.ps1 -Detach     # same, in the background; stop with .\scripts\stop.ps1
 .\scripts\launch-opencode.ps1   # frees the GPU, starts the model in its own window, opens OpenCode on it
+.\scripts\connect.ps1 all       # sets up OpenCode, Hermes Agent and OpenClaw for the running model (installs missing ones)
 ```
 
-**No build needed (RTX 20-50):** instead of `build.ps1`, download `t-qwen4-llama-server-win-x64-cuda13-rtx20-50.zip` from the [latest release](https://github.com/km6slf/t-qwen4-windows/releases/latest) and unzip it into this folder (it fills `llama.cppuildin`). It is built for RTX 20, 30, 40 and 50 series GPUs and includes the CUDA runtime, so it needs only an NVIDIA driver 580 or newer: no CUDA Toolkit or Visual Studio. To make such a build yourself, run `.\scriptsuild.ps1 -CudaArch "75;86;89;120"`: with a `-CudaArch` other than `native` it copies the CUDA runtime next to the program.
+**No build needed (RTX 20-50):** instead of `build.ps1`, download `t-qwen4-llama-server-win-x64-cuda13-rtx20-50.zip` from the [latest release](https://github.com/km6slf/t-qwen4-windows/releases/latest) and unzip it into this folder (it fills `llama.cpp\build\bin`). It is built for RTX 20, 30, 40 and 50 series GPUs and includes the CUDA runtime, so it needs only an NVIDIA driver 580 or newer: no CUDA Toolkit or Visual Studio. To make such a build yourself, run `.\scripts\build.ps1 -CudaArch "75;86;89;120"`: with a `-CudaArch` other than `native` it copies the CUDA runtime next to the program.
 
 Point your client at `http://127.0.0.1:8070/v1` (OpenAI-compatible; llama-server itself is on 8071). The relay
 drafts a handoff document at 73% of the context (72k of 96k) and, past 90% (88k), sends the conversation on as system prompt + handoff +
@@ -65,7 +66,51 @@ window, restarts OpenCode's background service with `OPENCODE_CONFIG_CONTENT={"m
 (so `opencode.json` keeps its own default; skipped if an OpenCode window is open), then opens OpenCode in Windows
 Terminal.
 
+### Connect an app: `scripts/connect.ps1`
+
+`connect.ps1` sets up [OpenCode](https://opencode.ai), [Hermes Agent](https://github.com/NousResearch/hermes-agent)
+and [OpenClaw](https://openclaw.ai) for the model that is running:
+
+```powershell
+.\scripts\connect.ps1                     # list: installed version, tested version, where each runs from
+.\scripts\connect.ps1 opencode            # one app (or: hermes, openclaw, all)
+.\scripts\connect.ps1 all -Install        # also install each app, or switch it to the tested version
+.\scripts\connect.ps1 all -DryRun         # show what would change
+```
+
+For each app it:
+
+1. **Finds an existing install** (version, how it was installed, a second copy on `PATH`) and leaves it as it is.
+   A missing app is installed (after asking) from its official source, at the version tested with T-Qwen4:
+
+   | App | Tested | Installed with |
+   |---|---|---|
+   | OpenCode | 2.5.1 | `npm install -g @opencode/cli@2.5.1` |
+   | Hermes Agent | 2026.9.24 | Hermes's own `install.ps1`, at tag `v2026.9.24` |
+   | OpenClaw | 2026.10.35 (extended-stable) | `npm install -g openclaw@2026.10.35` (Node 24.16+ or 26.1+) |
+
+   `-Install` switches an installed app to the tested version, `-Latest` takes the newest release instead. Each
+   command ends up on `PATH`, so `opencode`, `hermes` and `openclaw doctor` work in any new terminal. The
+   settings turn off each app's own update check, so it stays on the version that was tested.
+2. **Writes the app's settings for the running server**, merged into the app's own config: the context is read from
+   the server, and the app compacts its conversation at 60% of it, before the relay drafts its handoff at 73%. The
+   relay then only steps in when one turn jumps past both. Other providers, models and MCP servers stay; a backup
+   (`*.tqwen4-bak-<time>`) is made first, and a run that would change nothing writes nothing. Hermes and OpenClaw
+   are changed through their own `hermes config set` and `openclaw config patch` (which keep comments and check
+   the schema).
+3. **Copies OpenCode's local MCP servers** (the nanobrowser browser bridge, KeePass) into Hermes and OpenClaw, so
+   they get the same browser tools. The side panel's conversation view and replies, and OpenCode skills and
+   plug-ins, work with OpenCode only.
+4. **Checks the server** with one prompt and one tool call, and **prints the next steps**.
+
+An app whose default model is something else is asked first (`-MakeDefault` / `-KeepDefault` answer up front).
+Kept, OpenCode and OpenClaw list T-Qwen4 next to it, and Hermes gets a separate profile: `hermes -p tqwen4`.
+`start.ps1` ends with the next steps too, and names the apps to connect again when it picked a different context
+than they were set up for.
+
 ### OpenCode provider
+
+What `connect.ps1 opencode` writes (here for a 96k context with OpenCode's `compaction.buffer` at 13,672):
 
 ```json
 "tqwen4": {
@@ -73,17 +118,18 @@ Terminal.
   "name": "T-Qwen4 ternary (local)",
   "settings": { "baseURL": "http://127.0.0.1:8070/v1", "apiKey": "tqwen4-local" },
   "models": { "t-qwen4-35b-a3b": {
-    "name": "T-Qwen4-35B-A3B ternary (llama.cpp, 96k + relay)", "type": "chat",
+    "name": "T-Qwen4-35B-A3B ternary (llama.cpp + relay)", "type": "chat",
     "capabilities": { "tools": true, "input": ["text"], "output": ["text"], "reasoning": { "supported": true } },
     "compatibility": { "reasoningField": "reasoning_content" },
-    "limit": { "context": 131072, "input": 112000, "output": 8192 }
+    "limit": { "context": 98304, "input": 72654, "output": 12288 }
   } }
 }
 ```
 
-The limits are deliberate. OpenCode compacts at `min(input, context) - compaction.buffer`; with the real 96k
-limit it would compact below the relay's 88k, and its own summary request would then be compacted by the relay.
-With `input: 112000` OpenCode's trigger sits near the server's hard limit, so the relay owns compaction. The fork
+The limits are deliberate. OpenCode compacts at `min(input, context) - compaction.buffer`, a single setting for
+every model, so the input limit carries the per-model point: 72,654 - 13,672 = 58,982, 60% of the context. Its
+summary request then still fits under the relay's handoff point. The output cap is an eighth of the context (at
+least 4,096, at most 16,384), so a compaction summary or a whole file written in one tool call is not cut off. The fork
 accepts per-request reasoning controls (`reasoning_budget_tokens`, `reasoning_effort: "none"`).
 
 ### Security

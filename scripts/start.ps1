@@ -3,7 +3,7 @@
 #                                   96k all-GPU on 12 GB, 32k with 26 layers' experts in RAM on 6 GB)
 #   relay        : 127.0.0.1:8070  <- point your client here (OpenAI-compatible, /v1)
 # The relay drafts handoffs\*.md at 73% of the context (72k of 96k) and compacts to handoff + recent turns at 90%.
-# Ctrl+C (or closing the window) stops both; -Detach starts them and returns (stop with stop.ps1).
+# Ctrl+C or closing the window stops both (a job object ends them even when the window is closed); -Detach starts them and returns (stop with stop.ps1).
 param(
     [int]$Ctx = 0,                    # 0 = largest that fits (up to 96k, at least 32k)
     [ValidateSet("f16","q8_0","q4_0")][string]$K = "f16",
@@ -54,6 +54,9 @@ $server = Start-Process -FilePath (Join-Path $root "llama.cpp\build\bin\llama-se
     "--temp", "1.0", "--top-p", "0.95", "--top-k", "20", "--min-p", "0",
     "--cors-origins", "localhost",   # only the relay talks to llama-server; websites may not
     "--host", "127.0.0.1", "--port", "$ServerPort")
+# not detached: both end with this window, even when it is closed with its close button
+$job = if (-not $Detach) { New-KillOnCloseJob } else { $null }
+if ($job) { [TQwen4.Job]::Add($job, $server.Handle) }
 try {
     Write-Host "Loading model (log: $srvLog) ..."
     $deadline = (Get-Date).AddMinutes(5)
@@ -69,13 +72,14 @@ try {
 
     # The relay runs in its own hidden console, like llama-server, so a Ctrl+C that another program sends to
     # this console (OpenCode does on exit) cannot stop it. This window stops both on its own Ctrl+C or close.
-    $python = (Get-Command python -ErrorAction Stop).Source
+    $python = Find-Python
     $relayLog = Join-Path $logs "relay.log"
     $relay = Start-Process -FilePath $python -PassThru -WindowStyle Hidden `
         -RedirectStandardOutput $relayLog -RedirectStandardError "$relayLog.err" -ArgumentList @(
         "-u", "`"$(Join-Path $PSScriptRoot 'context-relay.py')`"", "--listen", "127.0.0.1:$Port",
         "--upstream", "http://127.0.0.1:$ServerPort", "--handoff-at", "$HandoffAt", "--compact-at", "$CompactAt",
         "--keep-turns", "$KeepTurns")
+    if ($job) { [TQwen4.Job]::Add($job, $relay.Handle) }
     $deadline = (Get-Date).AddSeconds(30)
     while ($true) {
         if ($relay.HasExited) { throw "the relay exited; see $relayLog.err" }
@@ -85,6 +89,7 @@ try {
     }
     @{ server = $server.Id; relay = $relay.Id } | ConvertTo-Json | Out-File -Encoding utf8 (Join-Path $logs "pids.json")
     Write-Host "Ready. Client endpoint: http://127.0.0.1:$Port/v1   (relay log: $relayLog)"
+    Show-NextSteps -Logs $logs -Ctx $Ctx -Detached:$Detach
     if ($Detach) { $keep = $true; Write-Host "Detached: stop with scripts\stop.ps1"; return }
 
     Write-Host "Press Ctrl+C or close this window to stop the model."
