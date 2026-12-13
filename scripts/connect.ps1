@@ -117,12 +117,12 @@ function Show-List {
     foreach ($id in $Apps.Keys) {
         $i = Get-Install $id
         $inst = if ($i.Installed) { $(if ($i.Version) { $i.Version } else { "yes" }) } else { "-" }
-        $from = if ($i.Installed) { $i.Dirs[0] + $(if ($i.Dirs.Count -gt 1) { "  (+$($i.Dirs.Count - 1) more on PATH)" } else { "" }) } else { "" }
+        $from = if ($i.Installed) { $i.Dirs[0] + $(if ($i.Installs.Count -gt 1) { "  (+$($i.Installs.Count - 1) more installed)" } else { "" }) } else { "" }
         Say ("{0,-10} {1,-14} {2,-12} {3}" -f $id, $inst, $Apps[$id].Tested, $from)
     }
     Say ""
-    Say "Set one up:   .\scripts\connect.ps1 opencode      (or hermes, openclaw, all)"
-    Say "Install too:  .\scripts\connect.ps1 hermes -Install"
+    Say "Launch one:   t-qwen4-windows launch hermes     (sets it up on first use; or opencode, openclaw)"
+    Say "Set one up:   t-qwen4-windows connect openclaw  (or .\scripts\connect.ps1; all = every app; -Install to install too)"
 }
 
 # ------------------------------------------------------------------------------------------- installing
@@ -472,6 +472,14 @@ foreach ($a in $App) {
 }
 $ids = @($ids | Select-Object -Unique)
 if ($MakeDefault -and $KeepDefault) { throw "-MakeDefault and -KeepDefault contradict each other; pick one." }
+# the t-qwen4-windows command (bin\t-qwen4-windows.cmd) on PATH, so launch / update / status work from any terminal
+if (-not $DryRun) {
+    $bin = Join-Path $root "bin"
+    if ((Test-Path (Join-Path $bin "t-qwen4-windows.cmd")) -and -not (([Environment]::GetEnvironmentVariable("Path", "User") -split ';') -contains $bin)) {
+        Add-UserPath $bin
+        AddNext "New terminals have the t-qwen4-windows command: t-qwen4-windows launch opencode   (or hermes, openclaw; t-qwen4-windows help lists the rest)"
+    }
+}
 
 $srv = Get-Server
 if ($srv.Running) {
@@ -506,7 +514,7 @@ if ($script:Done -and -not $DryRun) {
     $rec = @{}
     $old = Read-Json $file
     if ($old -and $old -ne "invalid") { foreach ($p in $old.PSObject.Properties) { $rec[$p.Name] = $p.Value } }
-    foreach ($id in $script:Done) { $rec[$id] = @{ ctx = $plan.Ctx; run = $script:RunCmd[$id] } }
+    foreach ($id in $script:Done) { $rec[$id] = @{ ctx = $plan.Ctx; run = $script:RunCmd[$id]; setup = (Get-SetupVersion) } }
     New-Item -ItemType Directory -Force (Split-Path $file) | Out-Null
     $rec | ConvertTo-Json -Depth 4 | Out-File -Encoding utf8 $file
 }
@@ -519,7 +527,7 @@ if ($srv.Running -and -not $NoCheck -and -not $DryRun) {
 if ($plan -and -not $NoMcp -and -not $DryRun -and ($script:Done -contains "hermes" -or $script:Done -contains "openclaw")) {
     $names = @(Get-McpServers | ForEach-Object { $_.Name })
     if ($names) {
-        AddNext ("Browser tools: open Chrome with the nanobrowser extension first. Check them with: " +
+        AddNext ("Browser tools: open your browser with the nanobrowser extension (Brave or Edge) first. Check them with: " +
                  $(if ($script:Done -contains "openclaw") { "openclaw mcp probe $($names[0])" } else { "hermes mcp test $($names[0])" }))
     }
 }

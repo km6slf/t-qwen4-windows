@@ -129,3 +129,12 @@ function Find-Python {
     }
     throw "Python 3.10 or newer was not found: install it with: winget install Python.Python.3.14"
 }
+
+# PATH as Windows has it now (an install in this session added to it).
+function Refresh-UserPath {
+    $env:Path = [Environment]::GetEnvironmentVariable("Path", "User") + ";" + [Environment]::GetEnvironmentVariable("Path", "Machine")
+}
+
+# Which version of the app settings connect.ps1 writes: an update that changes connect.ps1 changes this, and launch.ps1
+# then connects the app again.
+function Get-SetupVersion { return (Get-FileHash (Join-Path $PSScriptRoot "connect.ps1") -Algorithm SHA256).Hash.Substring(0, 12) }

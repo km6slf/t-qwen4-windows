@@ -29,6 +29,20 @@ Then:
 .\scripts\connect.ps1 all       # sets up OpenCode, Hermes Agent and OpenClaw for the running model (installs missing ones)
 ```
 
+After the first `connect.ps1` run, new terminals have the `t-qwen4-windows` command (`bin\` is put on `PATH`):
+
+```powershell
+t-qwen4-windows launch hermes      # start the model if needed, set the app up on first use, open it in this folder
+t-qwen4-windows launch openclaw    # (or opencode; the "OpenCode + T-Qwen4" desktop shortcut does the same)
+t-qwen4-windows update             # newest scripts from GitHub, then reconnect the apps
+t-qwen4-windows status             # is the model running, which apps are installed
+t-qwen4-windows help               # also: connect, start, stop
+```
+
+`update` (`scripts\update.ps1`) runs `git pull` in this folder: the model files, the runner in `llama.cpp\build\bin` and
+`logs\` are not in git and stay. It stops without changing anything if a file from GitHub was edited here, and
+reconnects the apps afterwards (at once if the model runs, otherwise at their next launch).
+
 **No build needed (RTX 20-50):** instead of `build.ps1`, download `t-qwen4-llama-server-win-x64-cuda13-rtx20-50.zip` from the [latest release](https://github.com/km6slf/t-qwen4-windows/releases/latest) and unzip it into this folder (it fills `llama.cpp\build\bin`). It is built for RTX 20, 30, 40 and 50 series GPUs and includes the CUDA runtime, so it needs only an NVIDIA driver 580 or newer: no CUDA Toolkit or Visual Studio. To make such a build yourself, run `.\scripts\build.ps1 -CudaArch "75;86;89;120"`: with a `-CudaArch` other than `native` it copies the CUDA runtime next to the program.
 
 Point your client at `http://127.0.0.1:8070/v1` (OpenAI-compatible; llama-server itself is on 8071). The relay
@@ -61,10 +75,12 @@ Measured at 32k context on the 12 GB test machine (a slower CPU or RAM will lowe
 
 If decode is much slower than this, Windows is spilling into shared GPU memory: start with `-ReserveMiB 800`.
 
-`launch-opencode.ps1` unloads LM Studio models (and stops a Strata runtime if you pass `-StrataProfile <name>`), starts `start.ps1` in a minimized
-window, restarts OpenCode's background service with `OPENCODE_CONFIG_CONTENT={"model":"tqwen4/t-qwen4-35b-a3b"}`
-(so `opencode.json` keeps its own default; skipped if an OpenCode window is open), then opens OpenCode in Windows
-Terminal.
+`t-qwen4-windows launch <app>` (`scripts\launch.ps1`; `launch-opencode.ps1` is the desktop shortcut's copy of
+`launch opencode`) unloads LM Studio models (and stops a Strata runtime if you pass `-StrataProfile <name>`), starts
+`start.ps1` in a minimized window (closing it stops the model), runs `connect.ps1` for the app when it was never set
+up, was set up for another context size, or after an update changed its settings, then opens the app in Windows
+Terminal. For OpenCode it also restarts the background service with
+`OPENCODE_CONFIG_CONTENT={"model":"tqwen4/t-qwen4-35b-a3b"}` (skipped if an OpenCode window is open).
 
 ### Connect an app: `scripts/connect.ps1`
 
