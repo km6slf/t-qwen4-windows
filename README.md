@@ -6,6 +6,8 @@ on Windows with an NVIDIA GPU: tested on a 12 GB RTX 50-series laptop, and sized
 
 This is an unofficial community write-up. It is not affiliated with TernaryNet or Qwen.
 
+**Community:** questions, results and help on [Discord](https://discord.gg/weAmrTWFkW).
+
 > **Status: working on the test machine.** Build, benchmarks, context-fit tests and the continuation relay were all run there (see Results).
 
 ## Quick start
